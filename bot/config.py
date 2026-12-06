@@ -21,6 +21,8 @@ class Settings:
     proxy_hosts: tuple[str, ...] = ()
     history_db: Path = DEFAULT_HISTORY_DB
     timezone: str = "Africa/Nairobi"
+    cookies_file: Path | None = None
+    cookies_browser: str | None = None
 
     def proxy_for(self, url: str) -> str | None:
         if not self.proxy_url:
@@ -67,6 +69,11 @@ def load_settings() -> Settings:
         if h.strip()
     )
 
+    cookies_raw = os.getenv("COOKIES_FILE", "").strip()
+    cookies_file = Path(cookies_raw).expanduser() if cookies_raw else None
+    if cookies_file is not None and not cookies_file.is_file():
+        raise RuntimeError(f"COOKIES_FILE not found: {cookies_file}")
+
     return Settings(
         bot_token=token,
         allowed_user_ids=allowed,
@@ -75,4 +82,6 @@ def load_settings() -> Settings:
         proxy_hosts=proxy_hosts,
         timezone=os.getenv("TIMEZONE", "").strip() or "Africa/Nairobi",
         history_db=Path(os.getenv("HISTORY_DB", "").strip() or DEFAULT_HISTORY_DB),
+        cookies_file=cookies_file,
+        cookies_browser=os.getenv("COOKIES_FROM_BROWSER", "").strip().lower() or None,
     )

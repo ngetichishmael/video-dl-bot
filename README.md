@@ -42,5 +42,9 @@ Every download is recorded in a local SQLite file (`data/hoard.db`, override wit
 ## Notes
 
 - Private bot: only user IDs listed in `ALLOWED_USER_IDS` get a response; everyone else is ignored (and logged).
-- Public media only — does not bypass logins, private accounts, or DRM.
+- Public media by default; does not bypass private accounts or DRM.
+- Some sites hide posts from logged-out visitors: TikTok "sensitive" videos (often harmless ones), YouTube age-restricted videos, Instagram/X/Facebook login walls. To download those, give the bot logins for every site you need (throwaway accounts recommended):
+  - `COOKIES_FILE=data/cookies.txt`: a Netscape-format file exported from a logged-in browser (e.g. the "Get cookies.txt LOCALLY" extension). Export while logged in to all the sites you want into one file. Cookies expire, so re-export when downloads start failing again.
+  - `COOKIES_FROM_BROWSER=firefox` (or `chrome`, `safari`, `brave`, `edge`): reads cookies live from a browser on the same machine, so they stay fresh. Chrome on macOS will ask for Keychain access; Firefox doesn't.
+  - Cookies apply to every link, but each site only receives its own.
 - Telegram's cloud Bot API caps uploads at ~50MB. Sources up to `MAX_FILE_SIZE_MB` (default 100) are downloaded and re-encoded to fit; keeping originals above 50MB needs a local Bot API server.

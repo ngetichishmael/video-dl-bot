@@ -54,6 +54,18 @@ class DownloadResult:
     images: tuple[Path, ...] = ()
 
 
+LOGIN_HINTS = (
+    "log in for access",
+    "comfortable for some audiences",
+    "login required",
+    "sign in to confirm your age",
+    "age-restricted",
+    "inappropriate for some users",
+    "use --cookies",
+    "requires authentication",
+)
+
+
 class DownloadError(Exception):
     """Raised when media cannot be downloaded or is too large."""
 
@@ -80,6 +92,8 @@ def _build_options(
     audio_only: bool,
     max_filesize: int | None,
     proxy: str | None = None,
+    cookies: Path | None = None,
+    cookies_browser: str | None = None,
 ) -> dict:
     options: dict = {
         "outtmpl": outtmpl,
@@ -97,6 +111,11 @@ def _build_options(
 
     if proxy:
         options["proxy"] = proxy
+
+    if cookies:
+        options["cookiefile"] = str(cookies)
+    if cookies_browser:
+        options["cookiesfrombrowser"] = (cookies_browser,)
 
     if audio_only:
         options.update(
@@ -258,13 +277,19 @@ def _extract_audio(video: Path, max_filesize: int | None) -> Path | None:
 
 
 def _download_images(
-    url: str, temp_dir: str, proxy: str | None = None
+    url: str, temp_dir: str, proxy: str | None = None,
+    cookies: Path | None = None,
+    cookies_browser: str | None = None,
 ) -> tuple[Path, ...]:
     """Fetch photo posts (e.g. TikTok slideshows) with gallery-dl."""
     image_dir = Path(temp_dir) / "images"
     command = [sys.executable, "-m", "gallery_dl", "-q", "-D", str(image_dir)]
     if proxy:
         command += ["--proxy", proxy]
+    if cookies:
+        command += ["--cookies", str(cookies)]
+    if cookies_browser:
+        command += ["--cookies-from-browser", cookies_browser]
     try:
         subprocess.run(
             [*command, url],
@@ -292,6 +317,8 @@ def _download_with_ytdlp(
     audio_only: bool,
     max_filesize: int | None,
     proxy: str | None = None,
+    cookies: Path | None = None,
+    cookies_browser: str | None = None,
 ) -> tuple[Path, dict]:
     outtmpl = str(Path(temp_dir) / "%(id)s.%(ext)s")
     options = _build_options(
@@ -299,6 +326,8 @@ def _download_with_ytdlp(
         audio_only=audio_only,
         max_filesize=max_filesize,
         proxy=proxy,
+        cookies=cookies,
+        cookies_browser=cookies_browser,
     )
 
     try:
@@ -323,6 +352,16 @@ def _download_with_ytdlp(
             raise DownloadError(
                 "That file is larger than the configured size limit."
             ) from exc
+        if any(hint in message.lower() for hint in LOGIN_HINTS):
+            raise DownloadError(
+                "That site only shows this post to logged-in accounts "
+                "(often an age or sensitive-content flag). "
+                + (
+                    "The saved login was refused; the cookies may have expired."
+                    if cookies or cookies_browser
+                    else "Set COOKIES_FILE or COOKIES_FROM_BROWSER to download it."
+                )
+            ) from exc
         raise DownloadError(
             "Could not download that link. It may be private, geo-blocked, "
             "or unsupported."
@@ -346,6 +385,8 @@ def download_media(
     audio_only: bool = False,
     max_filesize: int | None = None,
     proxy: str | None = None,
+    cookies: Path | None = None,
+    cookies_browser: str | None = None,
 ) -> DownloadResult:
     temp_dir = tempfile.mkdtemp(prefix="hoard-")
 
@@ -357,9 +398,11 @@ def download_media(
                 audio_only=audio_only,
                 max_filesize=max_filesize,
                 proxy=proxy,
+                cookies=cookies,
+                cookies_browser=cookies_browser,
             )
         except DownloadError:
-            images = () if audio_only else _download_images(url, temp_dir, proxy)
+            images = () if audio_only else _download_images(url, temp_dir, proxy, cookies, cookies_browser)
             if not images:
                 raise
             return DownloadResult(
@@ -375,7 +418,7 @@ def download_media(
 
         # Photo slideshows come back from yt-dlp as audio only.
         if not audio_only and path.suffix.lower() in AUDIO_EXTENSIONS:
-            images = _download_images(url, temp_dir, proxy)
+            images = _download_images(url, temp_dir, proxy, cookies, cookies_browser)
             if images:
                 return DownloadResult(
                     path=images[0],

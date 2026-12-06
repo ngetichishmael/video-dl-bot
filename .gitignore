@@ -20,3 +20,4 @@ downloads/
 .vscode/
 data/
 *.db
+cookies*.txt

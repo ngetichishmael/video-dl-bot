@@ -32,6 +32,8 @@ from bot.spotify import is_spotify_url, resolve_track
 from bot.store import Download, Store
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from bot.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -224,6 +226,8 @@ def create_router(settings: Settings) -> Router:
             audio_only=True,
             max_filesize=settings.max_file_size_bytes,
             proxy=settings.proxy_for(_media_host_url(urls[0])),
+            cookies=settings.cookies_file,
+            cookies_browser=settings.cookies_browser,
             note=_note_from_text(args),
         )
 
@@ -377,6 +381,8 @@ def create_router(settings: Settings) -> Router:
             audio_only=False,
             max_filesize=settings.max_file_size_bytes,
             proxy=settings.proxy_for(_media_host_url(urls[0])),
+            cookies=settings.cookies_file,
+            cookies_browser=settings.cookies_browser,
             note=_note_from_text(text),
         )
 
@@ -422,6 +428,8 @@ async def _process_url(
     audio_only: bool,
     max_filesize: int,
     proxy: str | None = None,
+    cookies: Path | None = None,
+    cookies_browser: str | None = None,
     note: str | None = None,
 ) -> None:
     user_id = message.from_user.id if message.from_user else 0
@@ -465,6 +473,8 @@ async def _process_url(
             audio_only=audio_only,
             max_filesize=max_filesize,
             proxy=proxy,
+            cookies=cookies,
+            cookies_browser=cookies_browser,
         )
         if display_title:
             result = replace(result, title=display_title)

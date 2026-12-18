@@ -9,7 +9,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DEFAULT_HISTORY_DB = Path(__file__).resolve().parent.parent / "data" / "hoard.db"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DEFAULT_HISTORY_DB = DATA_DIR / "hoard.db"
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +24,12 @@ class Settings:
     timezone: str = "Africa/Nairobi"
     cookies_file: Path | None = None
     cookies_browser: str | None = None
+    api_token: str = ""
+    api_user_id: int = 0
+    api_host: str = "127.0.0.1"
+    api_port: int = 8787
+    media_dir: Path = DATA_DIR / "media"
+    media_max_gb: float = 10.0
 
     def proxy_for(self, url: str) -> str | None:
         if not self.proxy_url:
@@ -74,6 +81,16 @@ def load_settings() -> Settings:
     if cookies_file is not None and not cookies_file.is_file():
         raise RuntimeError(f"COOKIES_FILE not found: {cookies_file}")
 
+    api_token = os.getenv("API_TOKEN", "").strip()
+    api_user_raw = os.getenv("API_USER_ID", "").strip()
+    if api_token:
+        if len(api_token) < 32:
+            raise RuntimeError("API_TOKEN must have at least 32 characters.")
+        if not api_user_raw and len(allowed) > 1:
+            raise RuntimeError(
+                "API_USER_ID is missing. Set whose downloads the app shows."
+            )
+
     return Settings(
         bot_token=token,
         allowed_user_ids=allowed,
@@ -84,4 +101,10 @@ def load_settings() -> Settings:
         history_db=Path(os.getenv("HISTORY_DB", "").strip() or DEFAULT_HISTORY_DB),
         cookies_file=cookies_file,
         cookies_browser=os.getenv("COOKIES_FROM_BROWSER", "").strip().lower() or None,
+        api_token=api_token,
+        api_user_id=int(api_user_raw or next(iter(allowed))),
+        api_host=os.getenv("API_HOST", "").strip() or "127.0.0.1",
+        api_port=int(os.getenv("API_PORT", "").strip() or 8787),
+        media_dir=Path(os.getenv("MEDIA_DIR", "").strip() or DATA_DIR / "media"),
+        media_max_gb=float(os.getenv("MEDIA_MAX_GB", "").strip() or 10),
     )

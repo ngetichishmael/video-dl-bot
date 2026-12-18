@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bot.config import Settings
+    from bot.library import Library
 
 logger = logging.getLogger(__name__)
 
@@ -127,13 +128,20 @@ PROMPTS = {
 }
 
 
-def create_router(settings: Settings) -> Router:
+def create_router(
+    settings: Settings, store: Store, library: Library | None
+) -> Router:
     router = Router(name="hoard")
-    store = Store(settings.history_db)
     tz = ZoneInfo(settings.timezone)
     # Tapping a command in Telegram's menu sends it with no text, so we ask for
     # the missing part and use the user's next message as the argument.
     pending: dict[int, tuple[str, int | None]] = {}
+
+    def forget(download_id: int, user_id: int) -> bool:
+        removed = store.delete(download_id, user_id)
+        if removed and library is not None:
+            library.remove(download_id)
+        return removed
 
     async def ask(
         message: Message,
@@ -186,7 +194,7 @@ def create_router(settings: Settings) -> Router:
     @router.callback_query(F.data.startswith("del:"))
     async def delete_button(query: CallbackQuery) -> None:
         download_id = int(query.data.split(":", 1)[1])
-        removed = store.delete(download_id, query.from_user.id)
+        removed = forget(download_id, query.from_user.id)
         await query.answer(
             f"Removed #{download_id} from history." if removed else "Already removed."
         )
@@ -324,7 +332,7 @@ def create_router(settings: Settings) -> Router:
         if not arg.isdigit():
             await message.answer("That isn't an id. Ids are listed in /history.")
             return
-        removed = store.delete(int(arg), message.from_user.id)
+        removed = forget(int(arg), message.from_user.id)
         await message.answer(
             f"Removed #{arg} from history." if removed else "No download with that id."
         )
@@ -384,6 +392,7 @@ def create_router(settings: Settings) -> Router:
             cookies=settings.cookies_file,
             cookies_browser=settings.cookies_browser,
             note=_note_from_text(text),
+            library=library,
         )
 
     return router
@@ -431,6 +440,7 @@ async def _process_url(
     cookies: Path | None = None,
     cookies_browser: str | None = None,
     note: str | None = None,
+    library: Library | None = None,
 ) -> None:
     user_id = message.from_user.id if message.from_user else 0
     spotify = is_spotify_url(url)
@@ -567,6 +577,14 @@ async def _process_url(
             result.audio_path is not None,
         )
         await status.delete()
+
+        if library is not None and result.media_type != "audio":
+            try:
+                await asyncio.to_thread(
+                    library.add, download_id, result.images or (result.path,)
+                )
+            except Exception:
+                logger.exception("Could not keep the files of #%s", download_id)
     except DownloadError as exc:
         await status.edit_text(str(exc))
         logger.info("Failed user=%s url=%s reason=%s", user_id, url, exc)

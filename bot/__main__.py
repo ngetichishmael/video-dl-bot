@@ -6,9 +6,13 @@ import sys
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
+from aiohttp import web
 
+from bot.api import create_api, fetch_older
 from bot.config import load_settings
 from bot.handlers import create_router
+from bot.library import Library
+from bot.store import Store
 
 
 def configure_logging() -> None:
@@ -23,7 +27,13 @@ async def run() -> None:
     settings = load_settings()
     bot = Bot(token=settings.bot_token)
     dp = Dispatcher()
-    dp.include_router(create_router(settings))
+    store = Store(settings.history_db)
+    library = (
+        Library(settings.media_dir, int(settings.media_max_gb * 1024**3))
+        if settings.api_token
+        else None
+    )
+    dp.include_router(create_router(settings, store, library))
 
     await bot.set_my_commands(
         [
@@ -38,7 +48,22 @@ async def run() -> None:
     )
 
     logging.getLogger(__name__).info("Starting hoard polling...")
-    await dp.start_polling(bot)
+    if library is None:
+        await dp.start_polling(bot)
+        return
+
+    user_id = settings.api_user_id
+    api = web.AppRunner(
+        create_api(store, library, token=settings.api_token, user_id=user_id)
+    )
+    await api.setup()
+    await web.TCPSite(api, settings.api_host, settings.api_port).start()
+    older = asyncio.create_task(fetch_older(bot, store, library, user_id))
+    try:
+        await dp.start_polling(bot)
+    finally:
+        older.cancel()
+        await api.cleanup()
 
 
 def main() -> None:

@@ -39,6 +39,10 @@ Every download is recorded in a local SQLite file (`data/hoard.db`, override wit
 - Each video has buttons: **Add note** (asks, then saves to that download), **Source** (opens the original link), **Remove from history**
 - Sending a link you've already downloaded re-sends it from cache instead of downloading again
 
+### Phone app
+
+With `API_TOKEN` set, Hoard keeps a copy of each photo and video (up to `MEDIA_MAX_GB`, oldest dropped first) and serves them to the Status Saver Android app on `API_HOST:API_PORT`. Put an HTTPS reverse proxy in front of it; don't expose the port directly. At startup it also fetches earlier videos back from Telegram, which allows up to 20 MB each. Removing a download from history deletes its copy.
+
 ## Notes
 
 - Private bot: only user IDs listed in `ALLOWED_USER_IDS` get a response; everyone else is ignored (and logged).

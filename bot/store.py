@@ -184,6 +184,29 @@ class Store:
             ).fetchall()
         return [_row(r) for r in rows]
 
+    def page(
+        self, user_id: int, text: str, *, before: int | None, limit: int
+    ) -> list[Download]:
+        like = f"%{text}%"
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM downloads WHERE user_id = ? AND media_type != 'audio'"
+                " AND (? IS NULL OR id < ?)"
+                " AND (title LIKE ? OR url LIKE ? OR note LIKE ? OR site LIKE ?)"
+                " ORDER BY id DESC LIMIT ?",
+                (user_id, before, before, like, like, like, like, limit),
+            ).fetchall()
+        return [_row(r) for r in rows]
+
+    def videos(self, user_id: int) -> list[Download]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM downloads WHERE user_id = ? AND media_type = 'video'"
+                " AND file_id IS NOT NULL ORDER BY id DESC",
+                (user_id,),
+            ).fetchall()
+        return [_row(r) for r in rows]
+
     def set_note(self, download_id: int, user_id: int, note: str) -> bool:
         with closing(self._connect()) as db, db:
             cursor = db.execute(

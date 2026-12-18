@@ -171,7 +171,8 @@ class Store:
     def latest(self, user_id: int) -> Download | None:
         with closing(self._connect()) as db:
             row = db.execute(
-                "SELECT * FROM downloads WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                "SELECT * FROM downloads WHERE user_id = ?"
+                " ORDER BY created_at DESC, id DESC LIMIT 1",
                 (user_id,),
             ).fetchone()
         return _row(row) if row else None
@@ -179,7 +180,8 @@ class Store:
     def history(self, user_id: int, limit: int = 10) -> list[Download]:
         with closing(self._connect()) as db:
             rows = db.execute(
-                "SELECT * FROM downloads WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+                "SELECT * FROM downloads WHERE user_id = ?"
+                " ORDER BY created_at DESC, id DESC LIMIT ?",
                 (user_id, limit),
             ).fetchall()
         return [_row(r) for r in rows]
@@ -190,7 +192,7 @@ class Store:
             rows = db.execute(
                 "SELECT * FROM downloads WHERE user_id = ? AND"
                 " (title LIKE ? OR url LIKE ? OR note LIKE ? OR site LIKE ?)"
-                " ORDER BY id DESC LIMIT ?",
+                " ORDER BY created_at DESC, id DESC LIMIT ?",
                 (user_id, like, like, like, like, limit),
             ).fetchall()
         return [_row(r) for r in rows]
@@ -202,9 +204,10 @@ class Store:
         with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT * FROM downloads WHERE user_id = ? AND media_type != 'audio'"
-                " AND (? IS NULL OR id < ?)"
+                " AND (? IS NULL OR (created_at, id) <"
+                " (SELECT created_at, id FROM downloads WHERE id = ?))"
                 " AND (title LIKE ? OR url LIKE ? OR note LIKE ? OR site LIKE ?)"
-                " ORDER BY id DESC LIMIT ?",
+                " ORDER BY created_at DESC, id DESC LIMIT ?",
                 (user_id, before, before, like, like, like, like, limit),
             ).fetchall()
         return [_row(r) for r in rows]

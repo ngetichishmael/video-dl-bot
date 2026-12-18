@@ -140,6 +140,17 @@ class Store:
             ).fetchone()
         return _row(row) if row else None
 
+    def find_unsent(self, user_id: int, url: str) -> Download | None:
+        """The latest video of this link that was too large for Telegram."""
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM downloads WHERE user_id = ? AND url = ?"
+                " AND media_type = 'video' AND file_id IS NULL"
+                " ORDER BY id DESC LIMIT 1",
+                (user_id, url),
+            ).fetchone()
+        return _row(row) if row else None
+
     def by_message(self, chat_id: int, message_id: int) -> Download | None:
         with closing(self._connect()) as db:
             row = db.execute(

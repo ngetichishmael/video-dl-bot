@@ -8,14 +8,23 @@ import logging
 import mimetypes
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiohttp import web
 
-from bot.downloader import IMAGE_EXTENSIONS
+from bot.downloader import (
+    IMAGE_EXTENSIONS,
+    DownloadError,
+    cleanup_download,
+    download_media,
+)
 from bot.library import Library
-from bot.store import Store
+from bot.store import Download, Store
+
+if TYPE_CHECKING:
+    from bot.config import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -90,9 +99,30 @@ def create_api(store: Store, library: Library, *, token: str, user_id: int) -> w
     return app
 
 
-async def fetch_older(bot: Bot, store: Store, library: Library, user_id: int) -> None:
-    """Get downloads made before files were kept. Telegram allows up to 20 MB each."""
-    for entry in store.videos(user_id):
+async def fetch_older(
+    bot: Bot, store: Store, library: Library, settings: Settings
+) -> None:
+    """Get downloads made before files were kept.
+
+    Telegram returns up to 20 MB each; larger ones come from their link again.
+    """
+
+    async def download_again(entry: Download) -> None:
+        result = await asyncio.to_thread(
+            download_media,
+            entry.url,
+            max_filesize=settings.max_file_size_bytes,
+            proxy=settings.proxy_for(entry.url),
+            cookies=settings.cookies_file,
+            cookies_browser=settings.cookies_browser,
+            keep_large=True,
+        )
+        try:
+            await asyncio.to_thread(library.add, entry.id, result.full_size)
+        finally:
+            cleanup_download(result)
+
+    for entry in store.videos(settings.api_user_id):
         if library.known(entry.id):
             continue
         try:
@@ -102,6 +132,12 @@ async def fetch_older(bot: Bot, store: Store, library: Library, user_id: int) ->
                 await asyncio.to_thread(library.add, entry.id, (path,))
         except TelegramBadRequest as exc:
             logger.info("Telegram won't return #%s: %s", entry.id, exc.message)
-            library.mark_unavailable(entry.id)
+            try:
+                await download_again(entry)
+            except DownloadError as failure:
+                logger.info("Could not download #%s again: %s", entry.id, failure)
+                library.mark_unavailable(entry.id)
+            except Exception:
+                logger.exception("Could not keep #%s; will retry", entry.id)
         except Exception:
             logger.exception("Could not fetch #%s; will retry at next start", entry.id)

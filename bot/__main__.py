@@ -52,13 +52,14 @@ async def run() -> None:
         await dp.start_polling(bot)
         return
 
-    user_id = settings.api_user_id
     api = web.AppRunner(
-        create_api(store, library, token=settings.api_token, user_id=user_id)
+        create_api(
+            store, library, token=settings.api_token, user_id=settings.api_user_id
+        )
     )
     await api.setup()
     await web.TCPSite(api, settings.api_host, settings.api_port).start()
-    older = asyncio.create_task(fetch_older(bot, store, library, user_id))
+    older = asyncio.create_task(fetch_older(bot, store, library, settings))
     try:
         await dp.start_polling(bot)
     finally:

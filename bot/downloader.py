@@ -37,6 +37,8 @@ KNOWN_HOST_HINTS = (
 # Telegram's cloud Bot API rejects uploads above ~50 MB; larger files are re-encoded.
 TELEGRAM_UPLOAD_LIMIT = 49 * 1024 * 1024
 SHRINK_TARGET = 45 * 1024 * 1024
+# Above this, shrinking is slow and looks poor, so a kept original is enough.
+SHRINK_SOURCE_LIMIT = 100 * 1024 * 1024
 AUDIO_BITRATE_KBPS = 128
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
@@ -52,6 +54,13 @@ class DownloadResult:
     media_type: Literal["video", "audio", "images"]
     audio_path: Path | None = None
     images: tuple[Path, ...] = ()
+    # The full-size video, when path is a shrunken copy of it.
+    original: Path | None = None
+    too_large: bool = False
+
+    @property
+    def full_size(self) -> tuple[Path, ...]:
+        return self.images or (self.original or self.path,)
 
 
 LOGIN_HINTS = (
@@ -243,7 +252,6 @@ def _shrink_to_fit(path: Path, *, audio: bool) -> Path:
                 "That file is too large to send and could not be shrunk."
             ) from None
         if out.exists() and 0 < out.stat().st_size <= TELEGRAM_UPLOAD_LIMIT:
-            path.unlink(missing_ok=True)
             return out
 
     out.unlink(missing_ok=True)
@@ -387,7 +395,9 @@ def download_media(
     proxy: str | None = None,
     cookies: Path | None = None,
     cookies_browser: str | None = None,
+    keep_large: bool = False,
 ) -> DownloadResult:
+    """With keep_large, a video Telegram can't take is returned as too_large."""
     temp_dir = tempfile.mkdtemp(prefix="hoard-")
 
     try:
@@ -429,7 +439,23 @@ def download_media(
                     images=images,
                 )
 
-        path = _shrink_to_fit(path, audio=audio_only)
+        original = path
+        too_large = DownloadResult(
+            path=path,
+            title=title,
+            webpage_url=webpage_url,
+            media_type="video",
+            too_large=True,
+        )
+        keep_large = keep_large and not audio_only
+        if keep_large and path.stat().st_size > SHRINK_SOURCE_LIMIT:
+            return too_large
+        try:
+            path = _shrink_to_fit(path, audio=audio_only)
+        except DownloadError:
+            if keep_large:
+                return too_large
+            raise
         return DownloadResult(
             path=path,
             title=title,
@@ -438,6 +464,7 @@ def download_media(
             audio_path=None
             if audio_only
             else _extract_audio(path, TELEGRAM_UPLOAD_LIMIT),
+            original=original,
         )
     except BaseException:
         shutil.rmtree(temp_dir, ignore_errors=True)

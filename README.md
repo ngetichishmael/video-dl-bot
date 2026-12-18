@@ -41,7 +41,7 @@ Every download is recorded in a local SQLite file (`data/hoard.db`, override wit
 
 ### Phone app
 
-With `API_TOKEN` set, Hoard keeps a copy of each photo and video (up to `MEDIA_MAX_GB`, oldest dropped first) and serves them to the Status Saver Android app on `API_HOST:API_PORT`. Put an HTTPS reverse proxy in front of it; don't expose the port directly. At startup it also fetches earlier videos back from Telegram, which allows up to 20 MB each. Removing a download from history deletes its copy.
+With `API_TOKEN` set, Hoard keeps a copy of each photo and video (up to `MEDIA_MAX_GB`, oldest dropped first) and serves them to the Status Saver Android app on `API_HOST:API_PORT`. Put an HTTPS reverse proxy in front of it; don't expose the port directly. The app gets the full-size video even when Telegram got a shrunken copy. Videos too large for Telegram are kept for the app only, tagged `#large`; raise `MAX_FILE_SIZE_MB` to allow bigger ones. At startup the bot also fetches earlier videos back from Telegram, or from their link when they are over its 20 MB limit. Removing a download from history deletes its copy.
 
 ## Notes
 

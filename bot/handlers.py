@@ -71,6 +71,19 @@ def _media_host_url(url: str) -> str:
     return "https://www.youtube.com/" if is_spotify_url(url) else url
 
 
+def _large_note(note: str | None) -> str:
+    return f"{note or ''} #large".strip()
+
+
+def _in_app_text(download_id: int, title: str | None, size_bytes: int) -> str:
+    return (
+        f"{_label(download_id, title)}\n\n"
+        f"Too large for Telegram ({size_bytes / (1024 * 1024):.0f} MB), so I kept "
+        "the full video for you. Open Status Saver, Telegram tab, to watch, save "
+        "or share it. Search #large to find these."
+    )
+
+
 def _note_from_text(text: str) -> str | None:
     note = URL_PATTERN.sub("", text or "").strip(" \n\t-:")
     return note[:500] or None
@@ -142,6 +155,12 @@ def create_router(
         if removed and library is not None:
             library.remove(download_id)
         return removed
+
+    def save_note(entry: Download, user_id: int, text: str) -> None:
+        in_app_only = entry.media_type == "video" and entry.file_id is None
+        if in_app_only and "#large" not in text:
+            text = _large_note(text[:490])
+        store.set_note(entry.id, user_id, text[:500])
 
     async def ask(
         message: Message,
@@ -287,7 +306,7 @@ def create_router(
         if latest is None:
             await message.answer("No downloads yet.")
             return
-        store.set_note(latest.id, message.from_user.id, text[:500])
+        save_note(latest, message.from_user.id, text)
         await message.answer(f"Note saved on #{latest.id}.")
 
     @router.message(Command("note"))
@@ -307,6 +326,13 @@ def create_router(
         entry = store.get(int(arg), message.from_user.id)
         if entry is None:
             await message.answer("No download with that id.")
+            return
+        if not entry.file_id and library is not None and library.files(entry.id):
+            await message.answer(
+                "That one is in Status Saver, in the Telegram tab. "
+                f"Original link: {entry.url}",
+                link_preview_options=NO_PREVIEW,
+            )
             return
         if not entry.file_id:
             await message.answer(
@@ -373,7 +399,7 @@ def create_router(
                     message.chat.id, message.reply_to_message.message_id
                 )
                 if entry is not None:
-                    store.set_note(entry.id, message.from_user.id, text.strip()[:500])
+                    save_note(entry, message.from_user.id, text.strip())
                     await message.answer(f"Note saved on #{entry.id}.")
                     return
             await message.answer(
@@ -466,6 +492,18 @@ async def _process_url(
             logger.info("Cached user=%s url=%s id=%s", user_id, url, cached.id)
             return
 
+    if library is not None and not audio_only:
+        kept = store.find_unsent(user_id, url)
+        if kept is not None and library.files(kept.id):
+            if note:
+                store.set_note(kept.id, user_id, _large_note(note))
+            sent = await message.answer(
+                _in_app_text(kept.id, kept.title, kept.size_bytes),
+                reply_markup=_keyboard(kept.id, url),
+            )
+            store.map_messages(message.chat.id, kept.id, [sent.message_id])
+            return
+
     status = await message.answer(
         "Extracting audio..." if audio_only else "Downloading..."
     )
@@ -485,6 +523,7 @@ async def _process_url(
             proxy=proxy,
             cookies=cookies,
             cookies_browser=cookies_browser,
+            keep_large=library is not None,
         )
         if display_title:
             result = replace(result, title=display_title)
@@ -500,6 +539,23 @@ async def _process_url(
             size_bytes=size_bytes,
             has_audio=result.audio_path is not None,
         )
+
+        if result.too_large:
+            try:
+                await status.edit_text("Too large for Telegram, keeping it...")
+                await asyncio.to_thread(library.add, download_id, result.full_size)
+            except BaseException:
+                store.delete(download_id, user_id)
+                raise
+            store.set_note(download_id, user_id, _large_note(note))
+            sent = await message.answer(
+                _in_app_text(download_id, result.title, size_bytes),
+                reply_markup=_keyboard(download_id, url),
+            )
+            store.map_messages(message.chat.id, download_id, [sent.message_id])
+            logger.info("Kept user=%s id=%s url=%s", user_id, download_id, url)
+            await status.delete()
+            return
 
         try:
             await status.edit_text("Uploading...")
@@ -581,7 +637,7 @@ async def _process_url(
         if library is not None and result.media_type != "audio":
             try:
                 await asyncio.to_thread(
-                    library.add, download_id, result.images or (result.path,)
+                    library.add, download_id, result.full_size
                 )
             except Exception:
                 logger.exception("Could not keep the files of #%s", download_id)

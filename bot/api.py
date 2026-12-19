@@ -62,6 +62,8 @@ def create_api(store: Store, library: Library, *, token: str, user_id: int) -> w
                         "mime": _mime(file),
                         "title": entry.title or "",
                         "created": entry.created_at,
+                        "url": entry.url,
+                        "note": entry.note or "",
                     }
                     for entry in entries
                     for file in library.files(entry.id)

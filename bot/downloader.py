@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import yt_dlp
 
+from bot.reddit import is_reddit_url, resolve_video
+
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
 # Soft hints for user-facing messages; yt-dlp decides actual support.
@@ -408,12 +410,14 @@ def download_media(
     keep_large: bool = False,
 ) -> DownloadResult:
     """With keep_large, a video Telegram can't take is returned as too_large."""
+    # Reddit's own API, which yt-dlp uses, needs a login.
+    reddit = resolve_video(url, proxy) if is_reddit_url(url) else None
     temp_dir = tempfile.mkdtemp(prefix="hoard-")
 
     try:
         try:
             path, info = _download_with_ytdlp(
-                url,
+                reddit[0] if reddit else url,
                 temp_dir,
                 audio_only=audio_only,
                 max_filesize=max_filesize,
@@ -435,6 +439,8 @@ def download_media(
 
         title = info.get("title")
         webpage_url = info.get("webpage_url") or url
+        if reddit:
+            title, webpage_url = reddit[1], url
 
         # Photo slideshows come back from yt-dlp as audio only.
         if not audio_only and path.suffix.lower() in AUDIO_EXTENSIONS:

@@ -21,3 +21,4 @@ downloads/
 data/
 *.db
 cookies*.txt
+.cloudflare/

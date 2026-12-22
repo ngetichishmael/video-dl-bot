@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import yt_dlp
 
-from bot.reddit import is_reddit_url, resolve_video
+from bot.reddit import RedditPost, is_reddit_url, open_url, resolve_post
 
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
@@ -47,6 +47,9 @@ AUDIO_BITRATE_KBPS = 128
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 AUDIO_EXTENSIONS = {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".wav"}
 MAX_IMAGES = 30
+# Telegram rejects photos over 10 MB or with width + height above 10000.
+TELEGRAM_PHOTO_LIMIT = 10 * 1000 * 1000
+PHOTO_MAX_SIDE = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,6 +330,69 @@ def _download_images(
     return tuple(images[:MAX_IMAGES])
 
 
+def _fit_photo(path: Path) -> Path:
+    try:
+        size = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        ).stdout.strip()
+        width, height = (int(n) for n in size.split(",")[:2])
+        if path.stat().st_size <= TELEGRAM_PHOTO_LIMIT and width + height <= 10000:
+            return path
+
+        out = path.with_name(path.stem + "-small.jpg")
+        side = PHOTO_MAX_SIDE
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-vf",
+                f"scale=min(iw\\,{side}):min(ih\\,{side}):force_original_aspect_ratio=decrease",
+                "-frames:v", "1", "-q:v", "3", str(out),
+            ],
+            check=True,
+            timeout=120,
+        )
+    except (subprocess.SubprocessError, OSError, ValueError):
+        raise DownloadError("One of that post's photos could not be read.") from None
+    path.unlink()
+    return out
+
+
+def _read_url(url: str, proxy: str | None, max_filesize: int | None) -> bytes:
+    with open_url(url, proxy) as response:
+        return response.read(max_filesize + 1 if max_filesize else None)
+
+
+def _download_reddit_images(
+    post: RedditPost, temp_dir: str, proxy: str | None, max_filesize: int | None
+) -> tuple[Path, ...]:
+    image_dir = Path(temp_dir) / "images"
+    image_dir.mkdir()
+    images = []
+    for n, url in enumerate(post.images[:MAX_IMAGES], 1):
+        path = image_dir / f"{n:02}{Path(urlparse(url).path).suffix.lower()}"
+        try:
+            try:
+                data = _read_url(url, proxy, max_filesize)
+            except OSError:
+                # Some photo sites refuse bots; Reddit keeps its own copy.
+                if not post.image_copy:
+                    raise
+                data = _read_url(post.image_copy, proxy, max_filesize)
+        except OSError as exc:
+            raise DownloadError("Could not download that post's photos.") from exc
+        if max_filesize and len(data) > max_filesize:
+            raise DownloadError("That file is larger than the configured size limit.")
+        path.write_bytes(data)
+        images.append(_fit_photo(path))
+    return tuple(images)
+
+
 def _download_with_ytdlp(
     url: str,
     temp_dir: str,
@@ -411,13 +477,27 @@ def download_media(
 ) -> DownloadResult:
     """With keep_large, a video Telegram can't take is returned as too_large."""
     # Reddit's own API, which yt-dlp uses, needs a login.
-    reddit = resolve_video(url, proxy) if is_reddit_url(url) else None
+    reddit = resolve_post(url, proxy) if is_reddit_url(url) else None
+    if reddit and reddit.images and audio_only:
+        raise DownloadError("That post only has photos, so there is no audio.")
     temp_dir = tempfile.mkdtemp(prefix="hoard-")
 
     try:
+        if reddit and reddit.images:
+            images = _download_reddit_images(
+                reddit, temp_dir, proxy, max_filesize
+            )
+            return DownloadResult(
+                path=images[0],
+                title=reddit.title,
+                webpage_url=url,
+                media_type="images",
+                images=images,
+            )
+
         try:
             path, info = _download_with_ytdlp(
-                reddit[0] if reddit else url,
+                reddit.video if reddit else url,
                 temp_dir,
                 audio_only=audio_only,
                 max_filesize=max_filesize,
@@ -440,7 +520,7 @@ def download_media(
         title = info.get("title")
         webpage_url = info.get("webpage_url") or url
         if reddit:
-            title, webpage_url = reddit[1], url
+            title, webpage_url = reddit.title, url
 
         # Photo slideshows come back from yt-dlp as audio only.
         if not audio_only and path.suffix.lower() in AUDIO_EXTENSIONS:

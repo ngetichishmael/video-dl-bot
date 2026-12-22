@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 import yt_dlp
 
@@ -95,6 +96,11 @@ def looks_like_media_url(url: str) -> bool:
     )
 
 
+def _is_instagram(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host == "instagram.com" or host.endswith(".instagram.com")
+
+
 def _build_options(
     *,
     outtmpl: str,
@@ -103,6 +109,7 @@ def _build_options(
     proxy: str | None = None,
     cookies: Path | None = None,
     cookies_browser: str | None = None,
+    prefer_combined: bool = False,
 ) -> dict:
     options: dict = {
         "outtmpl": outtmpl,
@@ -142,7 +149,7 @@ def _build_options(
     else:
         options.update(
             {
-                "format": "bv*+ba/b",
+                "format": "b/bv*+ba" if prefer_combined else "bv*+ba/b",
                 # Prefer the best format that already fits Telegram, so most
                 # downloads skip the re-encode entirely.
                 "format_sort": ["size:44M"],
@@ -336,6 +343,9 @@ def _download_with_ytdlp(
         proxy=proxy,
         cookies=cookies,
         cookies_browser=cookies_browser,
+        # Instagram's separate streams are VP9, which some phones can't play;
+        # its combined files are H.264.
+        prefer_combined=_is_instagram(url),
     )
 
     try:

@@ -24,6 +24,7 @@ from aiogram.types import (
 from bot.downloader import (
     URL_PATTERN,
     DownloadError,
+    clean_url,
     cleanup_download,
     download_media,
     extract_urls,
@@ -469,12 +470,16 @@ async def _process_url(
     library: Library | None = None,
 ) -> None:
     user_id = message.from_user.id if message.from_user else 0
+    # Older history entries kept the link exactly as it was sent.
+    sent_url, url = url, clean_url(url)
     spotify = is_spotify_url(url)
     audio_only = audio_only or spotify
     mode = "audio" if audio_only else "video"
     logger.info("Request user=%s mode=%s url=%s", user_id, mode, url)
 
-    cached = store.find_cached(user_id, url, mode)
+    cached = store.find_cached(user_id, url, mode) or store.find_cached(
+        user_id, sent_url, mode
+    )
     if cached is not None:
         try:
             sent = await _send_cached(message, cached)
@@ -493,7 +498,7 @@ async def _process_url(
             return
 
     if library is not None and not audio_only:
-        kept = store.find_unsent(user_id, url)
+        kept = store.find_unsent(user_id, url) or store.find_unsent(user_id, sent_url)
         if kept is not None and library.files(kept.id):
             if note:
                 store.set_note(kept.id, user_id, _large_note(note))

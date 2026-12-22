@@ -36,6 +36,10 @@ KNOWN_HOST_HINTS = (
     "pin.it",
 )
 
+# These sites identify a post by its path alone.
+PATH_ONLY_SITES = ("x.com", "twitter.com", "tiktok.com", "reddit.com", "redd.it")
+SI_SITES = ("youtube.com", "youtu.be", "spotify.com", "spotify.link")
+TRACKING_PARAMS = frozenset({"fbclid", "gclid", "igsh", "igshid", "avpt", "mibextid"})
 
 # Telegram's cloud Bot API rejects uploads above ~50 MB; larger files are re-encoded.
 TELEGRAM_UPLOAD_LIMIT = 49 * 1024 * 1024
@@ -94,16 +98,34 @@ def extract_urls(text: str) -> list[str]:
     return cleaned
 
 
+def _on_site(url: str, sites: tuple[str, ...]) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == s or host.endswith("." + s) for s in sites)
+
+
+def clean_url(url: str) -> str:
+    """Drop share tracking, so the same post always has the same link."""
+    parts = urlparse(url)
+    if _on_site(url, PATH_ONLY_SITES):
+        return parts._replace(query="", fragment="").geturl()
+
+    drop = TRACKING_PARAMS
+    if _on_site(url, SI_SITES):
+        drop = drop | {"si"}
+    kept = [
+        p
+        for p in parts.query.split("&")
+        if (name := p.split("=")[0].lower()) not in drop
+        and not name.startswith("utm_")
+    ]
+    return parts._replace(query="&".join(kept)).geturl()
+
+
 def looks_like_media_url(url: str) -> bool:
     lower = url.lower()
     return any(host in lower for host in KNOWN_HOST_HINTS) or lower.startswith(
         ("http://", "https://")
     )
-
-
-def _is_instagram(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
-    return host == "instagram.com" or host.endswith(".instagram.com")
 
 
 def _build_options(
@@ -413,7 +435,7 @@ def _download_with_ytdlp(
         cookies_browser=cookies_browser,
         # Instagram's separate streams are VP9, which some phones can't play;
         # its combined files are H.264.
-        prefer_combined=_is_instagram(url),
+        prefer_combined=_on_site(url, ("instagram.com",)),
     )
 
     try:

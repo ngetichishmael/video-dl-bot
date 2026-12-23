@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -14,6 +15,8 @@ from urllib.parse import urlparse
 import yt_dlp
 
 from bot.reddit import RedditPost, is_reddit_url, open_url, resolve_post
+
+logger = logging.getLogger(__name__)
 
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
@@ -85,6 +88,24 @@ LOGIN_HINTS = (
 )
 
 
+# The site turned the server away; the post itself may be fine.
+REFUSED = re.compile(
+    r"HTTP Error (403|429)|'(403|429) |not a bot|rate.?limit", re.IGNORECASE
+)
+# gallery-dl gives a bare reason for posts X hides, e.g. 'Unavailable'.
+X_HIDDEN = re.compile(r"\[twitter\]\[error\] '\w+'")
+SITE_NAMES = {
+    "youtube.com": "YouTube",
+    "youtu.be": "YouTube",
+    "x.com": "X",
+    "twitter.com": "X",
+    "instagram.com": "Instagram",
+    "tiktok.com": "TikTok",
+    "facebook.com": "Facebook",
+    "reddit.com": "Reddit",
+}
+
+
 class DownloadError(Exception):
     """Raised when media cannot be downloaded or is too large."""
 
@@ -101,6 +122,14 @@ def extract_urls(text: str) -> list[str]:
 def _on_site(url: str, sites: tuple[str, ...]) -> bool:
     host = (urlparse(url).hostname or "").lower()
     return any(host == s or host.endswith("." + s) for s in sites)
+
+
+def _refused_text(url: str) -> str:
+    name = next((n for s, n in SITE_NAMES.items() if _on_site(url, (s,))), "That site")
+    return (
+        f"{name} is refusing the server right now. "
+        "The link may be fine, so try again later."
+    )
 
 
 def clean_url(url: str) -> str:
@@ -339,6 +368,23 @@ def _download_images(
             capture_output=True,
             timeout=120,
         )
+    except subprocess.CalledProcessError as exc:
+        reason = exc.stderr.decode("utf-8", errors="replace").strip()
+        logger.warning("No photos from %s: %s", url, reason[-300:])
+        if X_HIDDEN.search(reason):
+            raise DownloadError(
+                "X doesn't show this post to the bot. It may be private, "
+                "limited to logged-in accounts, or deleted. "
+                + (
+                    "The saved login can't see it either."
+                    if cookies or cookies_browser
+                    else "If you can open it, the bot needs an X login: "
+                    "set COOKIES_FILE."
+                )
+            ) from exc
+        if _on_site(url, ("x.com", "twitter.com")) and REFUSED.search(reason):
+            raise DownloadError(_refused_text(url)) from exc
+        return ()
     except (subprocess.SubprocessError, OSError):
         return ()
 
@@ -460,6 +506,12 @@ def _download_with_ytdlp(
             raise DownloadError(
                 "That file is larger than the configured size limit."
             ) from exc
+        if "No video could be found in this tweet" in message:
+            raise DownloadError(
+                "I couldn't find a video or photos in that post."
+            ) from exc
+        if REFUSED.search(message):
+            raise DownloadError(_refused_text(url)) from exc
         if any(hint in message.lower() for hint in LOGIN_HINTS):
             raise DownloadError(
                 "That site only shows this post to logged-in accounts "
